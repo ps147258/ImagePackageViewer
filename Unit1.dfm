@@ -2,14 +2,14 @@ object Form1: TForm1
   Left = 0
   Top = 0
   Caption = 'Form1'
-  ClientHeight = 480
-  ClientWidth = 498
+  ClientHeight = 412
+  ClientWidth = 474
   Color = clBtnFace
   DoubleBuffered = True
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -11
-  Font.Name = 'Tahoma'
+  Font.Name = 'Segoe UI'
   Font.Style = []
   KeyPreview = True
   OnClose = FormClose
@@ -19,24 +19,25 @@ object Form1: TForm1
   OnKeyDown = FormKeyDown
   OnShow = FormShow
   DesignSize = (
-    498
-    480)
+    474
+    412)
   TextHeight = 13
   object Splitter1: TSplitter
-    Left = 342
+    Left = 318
     Top = 0
-    Height = 480
+    Height = 412
     Align = alRight
     Beveled = True
     OnCanResize = Splitter1CanResize
     OnMoved = Splitter1Moved
     ExplicitLeft = 340
+    ExplicitHeight = 480
   end
   object ScrollBox1: TScrollBox
     Left = 0
     Top = 0
-    Width = 342
-    Height = 480
+    Width = 318
+    Height = 412
     HorzScrollBar.Tracking = True
     VertScrollBar.Tracking = True
     Align = alClient
@@ -47,19 +48,8 @@ object Form1: TForm1
     TabOrder = 0
     OnDblClick = ScrollBox1DblClick
     OnResize = ScrollBox1Resize
-    object Image1: TImage
-      Left = 0
-      Top = 0
-      Width = 217
-      Height = 177
-      IncrementalDisplay = True
-      PopupMenu = PopupMenu1
-      Transparent = True
-      OnDblClick = Image1DblClick
-      OnMouseDown = Image1MouseDown
-      OnMouseMove = Image1MouseMove
-      OnMouseUp = Image1MouseUp
-    end
+    ExplicitWidth = 312
+    ExplicitHeight = 395
     object Button1: TButton
       Left = 223
       Top = 3
@@ -78,14 +68,23 @@ object Form1: TForm1
       Caption = 'NextImageTest'
       TabOrder = 1
       Visible = False
-      OnClick = Button2Click
+    end
+    object SkAnimatedImage1: TSkAnimatedImage
+      Left = 0
+      Top = 0
+      Width = 217
+      Height = 177
+      OnDblClick = SkAnimatedImage1DblClick
+      OnMouseDown = SkAnimatedImage1MouseDown
+      OnMouseMove = SkAnimatedImage1MouseMove
+      OnMouseUp = SkAnimatedImage1MouseUp
     end
   end
   object ListView1: TListView
-    Left = 345
+    Left = 321
     Top = 0
     Width = 153
-    Height = 480
+    Height = 412
     Margins.Left = 0
     Margins.Top = 0
     Margins.Right = 0
@@ -96,7 +95,7 @@ object Form1: TForm1
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clWindowText
     Font.Height = -16
-    Font.Name = 'Consolas'
+    Font.Name = 'Cascadia Code'
     Font.Style = []
     HideSelection = False
     LargeImages = ImageList1
@@ -115,21 +114,17 @@ object Form1: TForm1
     OnSelectItem = ListView1SelectItem
   end
   object StaticText1: TStaticText
-    Left = 416
-    Top = 457
-    Width = 82
-    Height = 23
+    Left = 392
+    Top = 389
+    Width = 58
+    Height = 17
     Alignment = taRightJustify
     Anchors = [akRight, akBottom]
     Caption = 'StaticText1'
-    Font.Charset = DEFAULT_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -16
-    Font.Name = 'Tahoma'
-    Font.Style = []
-    ParentFont = False
     TabOrder = 1
     Visible = False
+    ExplicitLeft = 386
+    ExplicitTop = 372
   end
   object JvThread1: TJvThread
     Exclusive = True
@@ -158,30 +153,34 @@ object Form1: TForm1
     OnPopup = PopupMenu1Popup
     Left = 168
     Top = 56
+    object N8: TMenuItem
+      Caption = 'Toggle Full Screen/Windowed Mode (F11)'
+      OnClick = N8Click
+    end
     object N1: TMenuItem
-      Caption = #20999#25563' '#21407#22987'/'#26368#20339' '#22823#23567' ('#28369#40736#40670#20841#19979')'
+      Caption = 'Toggle Original/Optimal Size (Double-click)'
       OnClick = N1Click
     end
     object N2: TMenuItem
-      Caption = #20381#24433#20687#25918#22823#35222#31383' (F2)'
+      Caption = 'Resize Window to Image (F2)'
       OnClick = N2Click
     end
     object N3: TMenuItem
       Caption = '-'
     end
     object N4: TMenuItem
-      Caption = #22312' Explorer '#20013#38283#21855'... (Ctrl+E)'
+      Caption = 'Open in Explorer... (Ctrl+E)'
       OnClick = N4Click
     end
     object N5: TMenuItem
       Caption = '-'
     end
     object N6: TMenuItem
-      Caption = #35079#35069#27284#26696#21040'... (Ctrl+C '#25110' Ctrl+'#28369#40736#24038#37749#25302#21205')'
+      Caption = 'Copy File to... (Ctrl+C or Ctrl+Left-click Drag)'
       OnClick = N6Click
     end
     object N7: TMenuItem
-      Caption = #31227#21205#27284#26696#21040'... (Ctrl+X '#25110' Shift+'#28369#40736#24038#37749#25302#21205')'
+      Caption = 'Move File to... (Ctrl+X or Shift+Left-click Drag)'
       OnClick = N7Click
     end
   end
@@ -193,19 +192,11 @@ object Form1: TForm1
     Left = 176
     Top = 8
   end
-  object Timer3: TTimer
-    Enabled = False
-    Interval = 100
-    OnTimer = Timer3Timer
-    Left = 104
-    Top = 56
-  end
   object DropFileTarget1: TDropFileTarget
     DragTypes = [dtCopy, dtMove, dtLink]
     OnDragOver = DropFileTarget1DragOver
     OnDrop = DropFileTarget1Drop
     Target = ScrollBox1
-    WinTarget = 0
     OptimizedMove = True
     Left = 32
     Top = 112

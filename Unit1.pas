@@ -5,18 +5,23 @@ interface
 uses
   Winapi.Windows, Winapi.Messages, Winapi.ActiveX, Winapi.MMSystem, Winapi.CommCtrl,
   Winapi.ShellAPI,
-  System.SysUtils, System.Variants, System.Classes, System.Types, System.IOUtils,
-  System.Generics.Defaults, System.Generics.Collections, System.Zip, System.ImageList,
-  System.IniFiles, System.WideStrUtils, System.Win.Registry,
+  System.SysUtils, System.Variants, System.Classes, System.Types, System.UITypes,
+  System.IOUtils, System.Generics.Defaults, System.Generics.Collections,
+  System.Zip, System.ImageList, System.IniFiles, System.WideStrUtils,
+  System.Win.Registry,
   Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Clipbrd,
   Vcl.StdCtrls, Vcl.Menus, Vcl.ComCtrls, Vcl.ImgList, Vcl.Imaging.GIFImg,
   Vcl.ImageCollection,
 
+  // 新版 Delphi 中應包含 Skia，如果沒有在這裡可以找到
+  // https://github.com/skia4delphi/skia4delphi
+  System.Skia, Vcl.Skia,
+
+  // JEDI
+  // https://github.com/project-jedi
   sevenzip, JclCompression,
   JvComponentBase, JvThread, JvBalloonHint,
 
-  Vcl.Graphics.MultipleWICImage,
-//  Vcl.Imaging.GIFImg.GifExtend,
   Vcl.Clipboard.Files,
 //  Vcl.DragFiles, // 以 Sven Harazim 的 DragAndDrop 元件取代，支援檔案拖入拖出
 //  Vcl.PositionControl,
@@ -32,8 +37,7 @@ type
     ImageList1: TImageList;
     JvThread1: TJvThread;
     Timer1: TTimer; // 延遲載入
-    Timer2: TTimer; // 訊息
-    Timer3: TTimer; // 多圖動態顯示
+    Timer2: TTimer; // 多圖動態顯示
     DropFileTarget1: TDropFileTarget;
     DropFileSource1: TDropFileSource;
     PopupMenu1: TPopupMenu;
@@ -44,9 +48,10 @@ type
       N5: TMenuItem;
       N6: TMenuItem;
       N7: TMenuItem;
+      N8: TMenuItem;
     ScrollBox1: TScrollBox;
-      Image1: TImage;
-    StaticText1: TStaticText;
+      SkAnimatedImage1: TSkAnimatedImage;
+      StaticText1: TStaticText;
     Splitter1: TSplitter;
     ListView1: TListView;
     Button1: TButton;
@@ -62,7 +67,6 @@ type
     procedure Splitter1Moved(Sender: TObject);
     procedure Timer1Timer(Sender: TObject);
     procedure Timer2Timer(Sender: TObject);
-    procedure Timer3Timer(Sender: TObject);
     procedure JvThread1Begin(Sender: TObject);
     procedure JvThread1Execute(Sender: TObject; Params: Pointer);
     procedure JvThread1FinishAll(Sender: TObject);
@@ -71,10 +75,10 @@ type
     procedure ListView1Compare(Sender: TObject; Item1, Item2: TListItem; Data: Integer; var Compare: Integer);
     procedure ListView1InfoTip(Sender: TObject; Item: TListItem; var InfoTip: string);
     procedure ListView1SelectItem(Sender: TObject; Item: TListItem; Selected: Boolean);
-    procedure Image1DblClick(Sender: TObject);
-    procedure Image1MouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-    procedure Image1MouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-    procedure Image1MouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure SkAnimatedImage1DblClick(Sender: TObject);
+    procedure SkAnimatedImage1MouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure SkAnimatedImage1MouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure SkAnimatedImage1MouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
     procedure DropFileTarget1Drop(Sender: TObject; ShiftState: TShiftState; APoint: TPoint; var Effect: Integer);
     procedure DropFileTarget1DragOver(Sender: TObject; ShiftState: TShiftState; APoint: TPoint; var Effect: Integer);
     procedure DropFileSource1GetDragImage(Sender: TObject; const DragSourceHelper: IDragSourceHelper; var Handled: Boolean);
@@ -85,29 +89,31 @@ type
     procedure N4Click(Sender: TObject);
     procedure N6Click(Sender: TObject);
     procedure N7Click(Sender: TObject);
+    procedure N8Click(Sender: TObject);
     procedure Button1Click(Sender: TObject);
-    procedure Button2Click(Sender: TObject);
   private type
     TViewState = set of (_VS_Resizing, _VS_SizeChanged, _VS_Turning, _VS_Selecting, _VS_ImageWating);
     TDisplayMode = (_DM_Suitable, _DM_Original);
     TOpenType = (_OT_Non, _OT_Files, _OT_Compressed);
     TTurnPage = (_TP_First, _TP_Last, _TP_Prev, _TP_Next);
-    TImageType = (_PIT_OBJ, _PIT_WIC, _PIT_GIF, _PIT_MultiWIC);
-    TImageObj = record
-      function GetSize(out ASize: TSize): Boolean; overload; inline;
-      function GetSize: TSize; overload; inline;
-      case TImageType of
-        _PIT_OBJ:(Obj: TObject;);
-        _PIT_WIC:(WIC: TWICImage;);
-        _PIT_GIF:(GIF: TGIFImage;);
-        _PIT_MultiWIC:(Multi: TWICImages;);
-    end;
+    TImageType = (
+      _PIT_Effective, // 影像資訊有效
+      _PIT_Buffered,  // 資料已載入記憶體
+      _PIT_Optimized, // 已最佳化大小影像
+      _PIT_Animation  // 多畫格影像，目前設計保持原始影像(無 _PIT_Optimized)
+    );
+    TImageTypes = set of TImageType;
+    TFileLoadMode = (_LM_Original, _LM_AdjustInScreen);
+
     PImageItem = ^TImageItem;
     TImageItem = record
-      Mode: TImageType;
-      Slot: TImageObj;
-      function Assigned: Boolean; inline;
-      procedure Free; inline;
+      Status: TImageTypes;           // Data type of Slot.
+      Format: TSkEncodedImageFormat; // Data format of Slot.
+      OriginalDimensions: TSize;     // Image size of Slot.
+      StreamDimensions: TSize;       // Image size of Slot.
+      Stream: TMemoryStream;         // File data of image.
+      function Loaded: Boolean; inline;
+      procedure Close(JustClear: Boolean = False); inline;
     end;
     PPictureItem = ^TPictureItem;
     TPictureItem = record
@@ -130,24 +136,16 @@ type
     public
       function Add(ID: Integer; const Name: string): Integer; overload; inline;
 
-      procedure SetImage(Index: Integer; Mode: TImageType; Image: TObject; Thumb: TListItem = nil);
-      procedure SetImageItem(Index: Integer; const Item: TImageItem);
-
-      procedure SetWIC(Index: Integer; Image: TWICImage);
-      procedure SetGIF(Index: Integer; Image: TGIFImage);
-      procedure SetMultiWIC(Index: Integer; Images: TWICImages);
+//      procedure SetImage(Index: Integer; Mode: TImageType; Image: TObject; Thumb: TListItem = nil);
+//      procedure SetImageItem(Index: Integer; const Item: TImageItem);
 
       procedure SetThumbItem(Index: Integer; Item: TListItem);
       function GetThumbItem(Index: Integer): TListItem;
 
-      function GetImage(Index: Integer; out Image: TObject; out Thumb: TListItem): TImageType; overload;
-      function GetImage(Index: Integer; out Image: TObject): TImageType; overload;
+      function GetImage(Index: Integer; out Image: TImageItem; out Thumb: TListItem): Boolean; overload;
+      function GetImage(Index: Integer; out Image: TImageItem): Boolean; overload;
       function GetImageItem(Index: Integer; out Thumb: TListItem): TImageItem; overload;
       function GetImageItem(Index: Integer): TImageItem; overload;
-
-      function GetWIC(Index: Integer): TWICImage;
-      function GetGIF(Index: Integer): TGIFImage;
-
 
       property Id[Index: Integer]: Integer read GetId write SetId;
       property Names[Index: Integer]: string read GetName write SetName;
@@ -164,7 +162,10 @@ type
     TItemIndex = type Integer;
     TPictureIndex = type Integer;
   private
-    Processors: DWORD;          // 處理器數量
+    ThreadsLimit: DWORD;        // 執行續限制(最低為1)，暫時未使用，
+    // 因為傳統硬碟物理限制，多執行續反而可能更慢，就算邊讀邊解碼也是受到讀取速度限制，意義不大。
+    // 目前影像大小轉換似乎耗時不多，因此暫不改成讀取、轉換並行。
+
     SettingChanged: Boolean;    // 用於表示設定是否有變動
     SplitterMin: Integer;
     SplitterMax: Integer;
@@ -175,14 +176,14 @@ type
     LastCursor: TPoint;         // 游標位置暫存
     Loading: string;            // 同步載入處理的提示訊息
     ThumbSize: TSize;           // 縮圖大小，在此介面建立時以 ImageList1 的圖形大小作為設定。
-//    DropFiles: TDropFiles;
+    ThumbBkColor: TAlphaColor;  // 瀏覽清單縮圖背景色，在此介面建立時以 ImageList1 的 ImageList1.BkColor 色彩作為設定。
     DirPath: string;
     Title: string;
     OpenType: TOpenType;        // 檔案的開啟模式
     FileStream: TFileStream;
     Zip: TZipFile;              // Zip
     Decompressor: TJclSevenzipDecompressArchive; // 7Zip
-    DecompressorCS: TRTLCriticalSection; // 防止被同時存取。
+    DecompressorCS: TRTLCriticalSection;         // 防止被同時存取。
     MemBuf: TMemoryStream;      // 緩衝區，用來減少記憶體碎片產生的可能，雖機率應不大。
     Pictures: TPictureList;     // 來源影像資訊的清單
 
@@ -190,8 +191,8 @@ type
 
     iPicture: TPictureIndex;    // 主影像索引
     iPictureOld: TPictureIndex; // 主影像索引變更前的索引
-    Limit: TSize;               // 影像在介面中可顯示全圖的最大大小
-    ImageView: TImageItem;      // 目前已最佳化的影像
+    ScreenSize: TSize;          // 影像在介面中可顯示全圖的最大大小
+    OriginalImage: TImageItem;  // 目前已最佳化的影像
     DisplayMode: TDisplayMode;  // 顯示影像大小的方式
     BaseThread: TJvBaseThread;  // 處理影像載入的執行續
     OldAppMessage: TMessageEvent;
@@ -205,7 +206,7 @@ type
     procedure ViewTipAdjust(bCentral: Boolean = False);
     procedure ViewSizeTip;
     procedure FocusWindows;
-    procedure SetLayoutSize(Width, Height: Integer);
+    procedure SetLayoutSize(Size: TSize);
     procedure CloseImages;
     function ComparePictureItem(const Left, Right: TPictureItem): Integer;
     procedure OpenImagesFormFiles(const Directory: string);
@@ -218,8 +219,17 @@ type
     procedure ShowTip(const Text: string; Seconds: Byte = 1; Color: TColor = clWindowText);
     procedure ShowLoadingInfo;
     function SaveFileToTempPath(const PictureItem: TPictureItem): string;
-    procedure LoadImage(var ImageItem: TImageItem; Stream: TStream; FrameIndex: Integer);
-    function LoadOriginal(const FileItem: TPictureItem; var ImageItem: TImageItem; FrameIndex: Integer = 0; Buffer: TStream = nil): Boolean;
+
+    // 目前 SkiaResizeImage 僅設計於轉換單影像(單畫格)，
+    // 若輸入的是多畫格資料，一般會只取第一張畫格的影像做轉換。
+    function SkiaResizeImage(const ASource, ADest: TStream; ANewSize: TSize; AEncoded: TSkEncodedImageFormat; AQuality: Integer): Boolean; overload;
+    function SkiaResizeImage(const ASource, ADest: TStream; ANewSize: TSize): Boolean; overload; inline;
+
+    function SkiaResizeToBitmap(const ASource: TStream; var ADestBitmap: TBitmap; ANewSize: TSize;  ABackgroundColor: TAlphaColor): Boolean; overload;
+    function SkiaResizeToBitmap(const ASource: TStream; var ADestBitmap: TBitmap; ANewSize: TSize): Boolean; overload; inline;
+
+    function LoadImage(var ImageItem: TImageItem; Source: TStream; Mode: TFileLoadMode): Boolean;
+    function LoadFile(const FileItem: TPictureItem; var ImageItem: TImageItem; Mode: TFileLoadMode; Buffer: TStream = nil): Boolean;
     function LoadPicture(Index: Integer): Boolean;
     procedure SetTimerImageWating;
     function ShowImage(Index: TPictureIndex; Mode: TDisplayMode = _DM_Suitable): Boolean; overload;
@@ -228,12 +238,18 @@ type
     function ShowImage: Boolean; overload; inline;
     procedure ViewOriginal(const Point: TPoint); overload;
     procedure ViewOriginal; overload;
-    procedure NextWICImage;
     procedure TurnPage(Turn: TTurnPage);
     function GetCurrentImageSize(out Size: TSize): Boolean;
+
+    // GetReduceSize 回傳表示大小有變動。
+    // Inward：True 表示大小完全限制在範圍內，False 表示只限制最小大小在範圍內。
     function GetReduceSize(MaxWidth, MaxHeight, Width, Height: Integer; Inward: Boolean; out Size: TSize): Boolean; overload;
+    function GetReduceSize(MaxSize, CurrSize: TSize; Inward: Boolean; out Size: TSize): Boolean; overload;
     function GetReduceSize(Width, Height: Integer; out Size: TSize): Boolean; overload; inline;
+    function GetReduceSize(CurrSize: TSize; out Size: TSize): Boolean; overload; inline;
     function GetReduceInView(const PicItem: TPictureItem; Inward: Boolean; out Size: TSize): Boolean;
+
+    procedure SetPopupMenuString;
     procedure LoadSetting;
     procedure SaveSetting;
 
@@ -267,6 +283,9 @@ const
     '.z'
   );
 
+  // 一像素最小影像資料長度為 GIF 26 byte 與 WebP 26 byte，因此至少要 26 或以上。
+  MinimumRawDataBytes = 26; // 不預讀檔案類型的最小影像檔資料長度
+
   // 支援的影像格式副檔名
   ImageExtNames: array[0..6] of string = (
     '.bmp',
@@ -277,10 +296,126 @@ const
     '.tiff',
     '.gif');
 
+  DefaultOptimalEncoded: TSkEncodedImageFormat = TSkEncodedImageFormat.WEBP;
+  DefaultOptimalQuality: Integer = 90;
+
+resourcestring
+  errFileNotExist = 'File or folder does not exist!';
+  errFolderNotExist = 'Folder does not exist!';
+  errPathAndParentNotExist = 'The path does not exist, and neither does the parent path!';
+
+  msgUnableLoadImage = 'Unable to load image: '+sLineBreak+'%s';
+  msgUnableOpenFile = 'Unable to open file!';
+
+  hintCopyFile = 'Copy File';
+  hintMoveFile = 'Move File';
+  hintExtractFiles = 'Extract Files';
+  hintSource = 'Source: ';
+  hintExtract = 'Extract: ';
+
+  tipMovedFiles = 'Moved files';
+  tipFilesCopied = 'Files copied';
+  tipExtractedFiles = 'Extracted files';
+
+
+//  errFileNotExist = '檔案或資料夾不存在！';
+//  errFolderNotExist = '資料夾不存在！';
+//  errPathAndParentNotExist = '路徑不存在，也不存在上層路徑！';
+//
+//  msgLoadImage = '無法載入影像：'+sLineBreak+'%s';
+//  msgOpenFile = '無法開啟檔案！';
+//
+//  hintCopyFile = '複製檔案';
+//  hintMoveFile = '移動檔案';
+//  hintExtractFiles = '提取檔案';
+//  hintSource = '來源：';
+//  hintExtract = '提取：';
+//
+//  tipMovedFiles = '已移動檔案';
+//  tipFilesCopied = '已複製檔案';
+//  tipExtractedFiles = '已提取檔案';
+
 var
   Form1: TForm1;
 
 implementation
+
+{$IFDEF DEBUG}
+uses
+  Winapi.PsAPI,
+  Debug;
+
+procedure DebugShowMemoryStatus;
+var
+//  Status: TMemoryManagerState;
+//  SmallBlock: TSmallBlockTypeState;
+//  Size, SmallBlockSize: NativeUInt;
+//  I: Integer;
+  ProcessMemory: TProcessMemoryCountersEx;
+begin
+  if not GetProcessMemoryInfo(GetCurrentProcess, @ProcessMemory, SizeOf(ProcessMemory)) then
+    Exit;
+
+  DbgMsg('PageFaultCount            : %u'     , [ProcessMemory.PageFaultCount]);
+  DbgMsg('PeakWorkingSetSize        : %ubytes', [ProcessMemory.PeakWorkingSetSize]);
+  DbgMsg('WorkingSetSize            : %ubytes', [ProcessMemory.WorkingSetSize]);
+  DbgMsg('QuotaPeakPagedPoolUsage   : %ubytes', [ProcessMemory.QuotaPeakPagedPoolUsage]);
+  DbgMsg('QuotaPagedPoolUsage       : %ubytes', [ProcessMemory.QuotaPagedPoolUsage]);
+  DbgMsg('QuotaPeakNonPagedPoolUsage: %ubytes', [ProcessMemory.QuotaPeakNonPagedPoolUsage]);
+  DbgMsg('QuotaNonPagedPoolUsage    : %ubytes', [ProcessMemory.QuotaNonPagedPoolUsage]);
+  DbgMsg('PagefileUsage             : %ubytes', [ProcessMemory.PagefileUsage]);
+  DbgMsg('PeakPagefileUsage         : %ubytes', [ProcessMemory.PeakPagefileUsage]);
+  DbgMsg('PrivateUsge               : %ubytes', [ProcessMemory.PrivateUsage]);
+
+//  GetMemoryManagerState(Status);
+{
+  + Small block type states
+    SmallBlockTypeStates: TSmallBlockTypeStates;
+      + The internal size of the block type
+        InternalBlockSize: Cardinal;
+      + Useable block size: The number of non-reserved bytes inside the block.
+        UseableBlockSize: Cardinal;
+      + The number of allocated blocks
+        AllocatedBlockCount: NativeUInt;
+      + The total address space reserved for this block type (both allocated and free blocks)
+        ReservedAddressSpace: NativeUInt;
+  + Medium block stats
+    AllocatedMediumBlockCount: Cardinal;
+    TotalAllocatedMediumBlockSize: NativeUInt;
+    ReservedMediumBlockAddressSpace: NativeUInt;
+  + Large block stats
+    AllocatedLargeBlockCount: Cardinal;
+    TotalAllocatedLargeBlockSize: NativeUInt;
+    ReservedLargeBlockAddressSpace: NativeUInt;
+}
+
+//  Size := 0;
+//  for I := Low(Status.SmallBlockTypeStates) to High(Status.SmallBlockTypeStates) do
+//  begin
+//    SmallBlock := Status.SmallBlockTypeStates[I];
+//    DbgMsg('InternalBlockSize   : %ubytes', [SmallBlock.InternalBlockSize]);
+//    DbgMsg('UseableBlockSize    : %ubytes', [SmallBlock.UseableBlockSize]);
+//    DbgMsg('AllocatedBlockCount : %u', [SmallBlock.AllocatedBlockCount]);
+//    DbgMsg('ReservedAddressSpace: %u', [SmallBlock.ReservedAddressSpace]);
+//    SmallBlockSize := SmallBlock.UseableBlockSize * SmallBlock.AllocatedBlockCount;
+//    DbgMsg('SmallBlockSize: %u', [SmallBlockSize]);
+//    Inc(Size, SmallBlockSize);
+//  end;
+//
+//  DbgMsg('');
+//  DbgMsg('AllocatedMediumBlockCount      : %u'     , [Status.AllocatedMediumBlockCount]);
+//  DbgMsg('TotalAllocatedMediumBlockSize  : %ubytes', [Status.TotalAllocatedMediumBlockSize]);
+//  DbgMsg('ReservedMediumBlockAddressSpace: %ubytes', [Status.ReservedMediumBlockAddressSpace]);
+//  Inc(Size, Status.TotalAllocatedMediumBlockSize);
+//  DbgMsg('');
+//  DbgMsg('AllocatedLargeBlockCount       : %u     ', [Status.AllocatedLargeBlockCount]);
+//  DbgMsg('TotalAllocatedLargeBlockSize   : %ubytes', [Status.TotalAllocatedLargeBlockSize]);
+//  DbgMsg('ReservedLargeBlockAddressSpace : %ubytes', [Status.ReservedLargeBlockAddressSpace]);
+//  Inc(Size, Status.TotalAllocatedLargeBlockSize);
+//  DbgMsg('');
+//  DbgMsg('TotalSize: %ubytes', [Size]);
+end;
+{$ENDIF DEBUG}
 
 type
   TSetting = (_AS_Layout);
@@ -426,34 +561,34 @@ type
 
 function GetShellExecuteMessage(Code: HINST): string;
 begin
-//  case Code of
-//    SE_ERR_FNF:             Result := 'File not found.';
-//    SE_ERR_PNF:             Result := 'Path not found.';
-//    SE_ERR_ACCESSDENIED:    Result := 'Access denied.';
-//    SE_ERR_OOM:             Result := 'Out of memory.';
-//    SE_ERR_DLLNOTFOUND:     Result := 'Dynamic-link library not found.';
-//    SE_ERR_SHARE:           Result := 'Cannot share an open file.';
-//    SE_ERR_ASSOCINCOMPLETE: Result := 'File association information not complete.';
-//    SE_ERR_DDETIMEOUT:      Result := 'DDE operation timeout.';
-//    SE_ERR_DDEFAIL:         Result := 'DDE operation fail.';
-//    SE_ERR_DDEBUSY:         Result := 'DDE operation is busy.';
-//    SE_ERR_NOASSOC:         Result := 'File association not available.';
-//  else if Code <= 32 then Result := Format('Error(%d).', [Code]) else Result := '';
-//  end;
   case Code of
-    SE_ERR_FNF:             Result := '檔案不存在。';
-    SE_ERR_PNF:             Result := '路徑不存在。';
-    SE_ERR_ACCESSDENIED:    Result := '無法存取。';
-    SE_ERR_OOM:             Result := '記憶體不足。';
-    SE_ERR_DLLNOTFOUND:     Result := '找不到動態連接庫(DLL)。';
-    SE_ERR_SHARE:           Result := '無法共用開啟的檔案。';
-    SE_ERR_ASSOCINCOMPLETE: Result := '檔案關聯資訊不完整。';
-    SE_ERR_DDETIMEOUT:      Result := 'DDE 操作逾時。';
-    SE_ERR_DDEFAIL:         Result := 'DDE 操作失敗。';
-    SE_ERR_DDEBUSY:         Result := 'DDE 操作忙碌。';
-    SE_ERR_NOASSOC:         Result := '檔案關聯無法使用。';
+    SE_ERR_FNF:             Result := 'File not found.';
+    SE_ERR_PNF:             Result := 'Path not found.';
+    SE_ERR_ACCESSDENIED:    Result := 'Access denied.';
+    SE_ERR_OOM:             Result := 'Out of memory.';
+    SE_ERR_DLLNOTFOUND:     Result := 'Dynamic-link library not found.';
+    SE_ERR_SHARE:           Result := 'Cannot share an open file.';
+    SE_ERR_ASSOCINCOMPLETE: Result := 'File association information not complete.';
+    SE_ERR_DDETIMEOUT:      Result := 'DDE operation timeout.';
+    SE_ERR_DDEFAIL:         Result := 'DDE operation fail.';
+    SE_ERR_DDEBUSY:         Result := 'DDE operation is busy.';
+    SE_ERR_NOASSOC:         Result := 'File association not available.';
   else if Code <= 32 then Result := Format('Error(%d).', [Code]) else Result := '';
   end;
+//  case Code of
+//    SE_ERR_FNF:             Result := '檔案不存在。';
+//    SE_ERR_PNF:             Result := '路徑不存在。';
+//    SE_ERR_ACCESSDENIED:    Result := '無法存取。';
+//    SE_ERR_OOM:             Result := '記憶體不足。';
+//    SE_ERR_DLLNOTFOUND:     Result := '找不到動態連接庫(DLL)。';
+//    SE_ERR_SHARE:           Result := '無法共用開啟的檔案。';
+//    SE_ERR_ASSOCINCOMPLETE: Result := '檔案關聯資訊不完整。';
+//    SE_ERR_DDETIMEOUT:      Result := 'DDE 操作逾時。';
+//    SE_ERR_DDEFAIL:         Result := 'DDE 操作失敗。';
+//    SE_ERR_DDEBUSY:         Result := 'DDE 操作忙碌。';
+//    SE_ERR_NOASSOC:         Result := '檔案關聯無法使用。';
+//  else if Code <= 32 then Result := Format('Error(%d).', [Code]) else Result := '';
+//  end;
 end;
 
 function ExplorerSucceed(Code: HINST): Boolean; inline;
@@ -509,7 +644,7 @@ begin
     if Mode = _FEO_All then
     begin
       Application.MessageBox(PChar(Path + sLineBreak +
-        GetShellExecuteMessage(hInstApp)), '檔案 或 資料夾 不存在！', MB_OK or MB_ICONHAND);
+        GetShellExecuteMessage(hInstApp)), PChar(errFileNotExist), MB_OK or MB_ICONHAND);
       Exit(False);
     end;
   end;
@@ -526,7 +661,7 @@ begin
     _FEO_All, _FEO_Dir:
     begin
       Application.MessageBox(PChar(Path + sLineBreak +
-        GetShellExecuteMessage(hInstApp)), '資料夾不存在！', MB_OK or MB_ICONHAND);
+        GetShellExecuteMessage(hInstApp)), PChar(errFolderNotExist), MB_OK or MB_ICONHAND);
       Exit(False);
     end;
   end;
@@ -540,7 +675,7 @@ begin
     if ExplorerSucceed(hInstApp) then Exit(True);
 
     Application.MessageBox(PChar(Directory + sLineBreak +
-      GetShellExecuteMessage(hInstApp)), '路徑不存在，也不存在上層路徑！', MB_OK or MB_ICONHAND);
+      GetShellExecuteMessage(hInstApp)), PChar(errPathAndParentNotExist), MB_OK or MB_ICONHAND);
   end;
 
   Result := False;
@@ -678,24 +813,25 @@ begin
   Decompressor := nil;
   OpenType := _OT_Non;
 
+  ThumbBkColor := Cardinal(ImageList1.BkColor) or $FF000000;
+
   FillChar(SI, SizeOf(SI), 0);
   GetNativeSystemInfo(SI);
-  Processors := SI.dwNumberOfProcessors;
-  if Processors <= 0 then Processors := 8;
+//  Processors := SI.dwNumberOfProcessors;
+  ThreadsLimit := GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+  if ThreadsLimit < 1 then ThreadsLimit := 1;
 
-  Limit.Width  := 0;
-  Limit.Height := 0;
+  ScreenSize.Width  := 0;
+  ScreenSize.Height := 0;
   for I := 0 to Screen.MonitorCount - 1 do
   begin
     M := Screen.Monitors[I];
     N := M.Width;
-    if N > Limit.Width  then Limit.Width  := N;
+    if N > ScreenSize.Width  then ScreenSize.Width  := N;
     N := M.Height;
-    if N > Limit.Height then Limit.Height := N;
+    if N > ScreenSize.Height then ScreenSize.Height := N;
   end;
 
-  ImageView.Mode := _PIT_OBJ;
-  ImageView.Slot.Obj := nil;
   MemBuf := nil;
   Pictures := TPictureList.Create(TComparer<TPictureItem>.Construct(ComparePictureItem));
 
@@ -703,22 +839,25 @@ begin
   ViewTipAdjust;
   ThumbSize := TSize.Create(ImageList1.Width, ImageList1.Height);
   Load7ZipDll;
+  InitializeCriticalSection(DecompressorCS);
+
+//  SetPopupMenuString;
 end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
 begin
   JvThread1.TerminateWaitFor(False);
 
-  if Assigned(Pictures)     then Pictures.Free;
-  if Assigned(MemBuf)       then MemBuf.Free;
-  if Assigned(Zip)          then Zip.Free;
-  if Assigned(Decompressor) then Decompressor.Free;
+  if Assigned(Pictures)       then FreeAndNil(Pictures);
+  if Assigned(MemBuf)         then FreeAndNil(MemBuf);
+  if Assigned(Zip)            then FreeAndNil(Zip);
+  if Assigned(Decompressor)   then FreeAndNil(Decompressor);
 
-  Unload7ZipDll;
   DeleteCriticalSection(DecompressorCS);
+  Unload7ZipDll;
 
-  if Assigned(FileStream)   then FileStream.Free;
-  if ImageView.Assigned     then ImageView.Slot.Obj.Free;
+  if Assigned(FileStream)     then FreeAndNil(FileStream);
+  OriginalImage.Close();
 end;
 
 procedure TForm1.FormShow(Sender: TObject);
@@ -732,7 +871,6 @@ end;
 
 procedure TForm1.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
-  Timer3.Enabled:= False;
   Timer2.Enabled:= False;
   Timer1.Enabled:= False;
   CloseImages;
@@ -768,33 +906,27 @@ begin
 end;
 
 procedure TForm1.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
-var
-  W: TWICImage;
-  P: TPictureItem;
 begin
   if Shift = [] then
   begin
     case Key of
-      VK_ESCAPE: CloseImages;
-      VK_LEFT  : TurnPage(_TP_Prev);
-      VK_RIGHT : TurnPage(_TP_Next);
-      VK_F2    : N2.Click;
+      VK_ESCAPE: CloseImages;        // Close image.
+      VK_LEFT  : TurnPage(_TP_Prev); // Prev image.
+      VK_RIGHT : TurnPage(_TP_Next); // Next image.
+      VK_F2    : N2.Click;           // Enlarge window by image.
       VK_F3:
       begin
-        P := Pictures.Items[iPicture];
-        if P.Image.Mode <> _PIT_WIC then Exit;
-
-        W := P.Image.Slot.WIC;
-        if not Assigned(W)  then Exit;
-        if W.FrameCount < 2 then Exit;
-
-        if W.FrameIndex >= W.FrameCount -1 then
-          W.FrameIndex := 0
-        else
-          W.FrameIndex := W.FrameIndex + 1;
-
-        ShowImage(_DM_Original);
+        N1.Click;
+//        P := Pictures.Items[iPicture];
+//        if P.Image.Status = [] then Exit;
+//
+//        S := P.Image.Stream;
+//        if not Assigned(S)  then Exit;
+//
+//        ShowImage(_DM_Original);
       end;
+      VK_F11:
+        N8.Click;
     end;
   end
   else if [ssCtrl] = Shift then
@@ -823,8 +955,6 @@ begin
   begin
     Include(ViewState, _VS_SizeChanged);
     StaticText1.Visible := True;
-    Image1.Proportional := True;
-    Image1.Stretch := True;
     Timer1.Enabled := True;
     Timer2.Enabled := True;
   end;
@@ -838,7 +968,7 @@ begin
     ShowImage(_DM_Original);
 end;
 
-procedure TForm1.Image1DblClick(Sender: TObject);
+procedure TForm1.SkAnimatedImage1DblClick(Sender: TObject);
 begin
   ViewOriginal;
 end;
@@ -870,7 +1000,7 @@ begin
   end;
 end;
 
-procedure TForm1.Image1MouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+procedure TForm1.SkAnimatedImage1MouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 label
   NoDrag;
 var
@@ -920,7 +1050,8 @@ NoDrag:
   end;
 end;
 
-procedure TForm1.Image1MouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+procedure TForm1.SkAnimatedImage1MouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
 begin
   if Button = mbLeft then
   begin
@@ -929,7 +1060,7 @@ begin
   DropFileSource1.Files.Clear;
 end;
 
-procedure TForm1.Image1MouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+procedure TForm1.SkAnimatedImage1MouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
 var
   P: TPoint;
   Distance: TPoint;
@@ -1055,18 +1186,18 @@ begin
     case OpenType of
       _OT_Files:
       case DragResult of
-        drDropCopy:   HintTitle := '複製檔案';
-        drDropMove:   HintTitle := '移動檔案';
+        drDropCopy:   HintTitle := hintCopyFile;
+        drDropMove:   HintTitle := hintMoveFile;
       end;
-      _OT_Compressed: HintTitle := '提取檔案';
+      _OT_Compressed: HintTitle := hintExtractFiles;
       else Exit;
     end;
     JvBalloonHint1.UseBalloonAsApplicationHint := True;
     try
       case OpenType of
-      _OT_Files:      HintMsg := '來源：' + sLineBreak + IncludeTrailingPathDelimiter(DirPath) + Filename;
-      _OT_Compressed: HintMsg := '來源：' + DirPath + sLineBreak +
-                                 '提取：' + ExtractFileName(Filename);
+      _OT_Files:      HintMsg := hintSource + sLineBreak + IncludeTrailingPathDelimiter(DirPath) + Filename;
+      _OT_Compressed: HintMsg := hintSource + DirPath + sLineBreak +
+                                 hintExtract + ExtractFileName(Filename);
       end;
       JvBalloonHint1.ActivateHintPos(nil, LastCursor, HintTitle, HintMsg, 2000);
     finally
@@ -1155,18 +1286,13 @@ begin
   begin
     Exclude(ViewState, _VS_ImageWating);
     if iPicture <> iPictureOld then
-      Caption := Format('Wating %s [%u/%u] ...', [Loading, iPicture + 1, Pictures.Count])
+      Caption := Format('Wating %s [%d/%d] ...', [Loading, iPicture + 1, Pictures.Count])
     else
-      Caption := Format('Loading %s [%u/%u] ...', [iPicture + 1, Pictures.Count]);
+      Caption := Format('Loading %s [%d/%d] ...', [Loading, iPicture + 1, Pictures.Count]);
 
     b := True;
   end;
-//  else
-//  begin
-//    if IsLoading then
-//      if OpenType <> _OT_Non then
-//        ShowLoadingInfo;
-//  end;
+
   if _VS_SizeChanged in ViewState then
   begin
     Exclude(ViewState, _VS_SizeChanged);
@@ -1194,11 +1320,6 @@ begin
     StaticText1.Visible := False;
     TTimer(Sender).Enabled := False;
   end;
-end;
-
-procedure TForm1.Timer3Timer(Sender: TObject);
-begin
-  NextWICImage;
 end;
 
 procedure TForm1.PopupMenu1Popup(Sender: TObject);
@@ -1234,42 +1355,41 @@ begin
   if not GetCurrentImageSize(SizeI) then Exit;
 
   SizeF := TSize.Create(Self.Width - Self.ClientWidth, Self.Height - Self.ClientHeight);
-  if GetReduceSize(Monitor.Width - SizeF.Width, Monitor.Height - SizeF.Height, SizeI.Width, SizeI.Height, True, Size) then
+  M := Monitor.BoundsRect;
+  GetReduceSize(M.Width - SizeF.Width, M.Height - SizeF.Height, SizeI.Width, SizeI.Height, True, Size);
+
+  Size := Size + SizeF;
+  Size.Width := Size.Width + Splitter1.Width + ListView1.Width;
+  if Size.Width  > Monitor.Width  then Size.Width  := M.Width;
+  if Size.Height > M.Height then Size.Height := M.Height;
+
+  R := TRect.Create(Self.Left, Self.Top, Size.Width + Self.Left, Size.Height + Self.Top);
+
+  if R.Right > M.Right then
   begin
-    Size := Size + SizeF;
-    Size.Width := Size.Width + Splitter1.Width + ListView1.Width;
-    if Size.Width  > Monitor.Width  then Size.Width  := Monitor.Width;
-    if Size.Height > Monitor.Height then Size.Height := Monitor.Height;
-
-    R := TRect.Create(Self.Left, Self.Top, Size.Width + Self.Left, Size.Height + Self.Top);
-    M := Monitor.BoundsRect;
-
-    if R.Right > M.Right then
-    begin
-      R.Left := R.Left - (R.Right - M.Right);
-      R.Right := M.Right;
-    end;
-
-    if R.Left < M.Left then
-    begin
-      R.Right := R.Right + (M.Left - R.Left);
-      R.Left := M.Left;
-    end;
-
-    if R.Bottom > M.Bottom then
-    begin
-      R.Top := R.Top - (R.Bottom - M.Bottom);
-      R.Bottom := M.Bottom;
-    end;
-
-    if R.Top < M.Top then
-    begin
-      R.Bottom := R.Bottom + (M.Top - R.Top);
-      R.Top := M.Top;
-    end;
-
-    Self.SetBounds(R.Left, R.Top, R.Width, R.Height);
+    R.Left := R.Left - (R.Right - M.Right);
+    R.Right := M.Right;
   end;
+
+  if R.Left < M.Left then
+  begin
+    R.Right := R.Right + (M.Left - R.Left);
+    R.Left := M.Left;
+  end;
+
+  if R.Bottom > M.Bottom then
+  begin
+    R.Top := R.Top - (R.Bottom - M.Bottom);
+    R.Bottom := M.Bottom;
+  end;
+
+  if R.Top < M.Top then
+  begin
+    R.Bottom := R.Bottom + (M.Top - R.Top);
+    R.Top := M.Top;
+  end;
+
+  Self.SetBounds(R.Left, R.Top, R.Width, R.Height);
 end;
 
 procedure TForm1.N4Click(Sender: TObject);
@@ -1299,18 +1419,20 @@ begin
   end;
 end;
 
+procedure TForm1.N8Click(Sender: TObject);
+begin
+  if Self.BorderStyle = bsNone then
+    Self.BorderStyle := bsSizeable
+  else
+    Self.BorderStyle := bsNone;
+end;
+
 procedure TForm1.ViewTipMode(bBlatant: Boolean);
 begin
   if bBlatant then
-  begin
-    StaticText1.BorderStyle := sbsSingle;
-//    StaticText1.Font.Size := 12;
-  end
+    StaticText1.BorderStyle := sbsSingle
   else
-  begin
     StaticText1.BorderStyle := sbsNone;
-//    StaticText1.Font.Size := 12;
-  end;
 end;
 
 procedure TForm1.ViewTipAdjust(bCentral: Boolean);
@@ -1363,14 +1485,20 @@ begin
   end;
 end;
 
-procedure TForm1.SetLayoutSize(Width, Height: Integer);
+procedure TForm1.SetLayoutSize(Size: TSize);
 var
-  Max: Integer;
+  P: TPoint;
 begin
-  Max := ScrollBox1.ClientWidth;
-  if Width  > Max then Image1.Width  := Max else Image1.Width  := Width;
-  Max := ScrollBox1.ClientHeight;
-  if Height > Max then Image1.Height := Max else Image1.Height := Height;
+  P.X := ScrollBox1.ClientWidth  - Size.Width;
+  P.Y := ScrollBox1.ClientHeight - Size.Height;
+  if P.X < 0 then P.X := 0;
+  if P.Y < 0 then P.Y := 0;
+
+  SkAnimatedImage1.SetBounds(
+    P.X shr 1 - ScrollBox1.HorzScrollBar.Position,
+    P.Y shr 1 - ScrollBox1.VertScrollBar.Position,
+    Size.Width, Size.Height);
+//  ScrollBox1.Update;
 end;
 
 procedure TForm1.ShowTip(const Text: string; Seconds: Byte; Color: TColor);
@@ -1388,108 +1516,80 @@ var
   I: Integer;
 begin
   I := iPicture;
-//  ViewTipMode(False);
-//  ViewTipAdjust(False);
   Caption := Format('%s[%u/%u] %s << %s', [Loading, I + 1, Pictures.Count, Pictures.Names[I], Title]);
 end;
 
-// 依影像放大視窗
-// Adjust the window to fit the image size.
+// 取得目前影像的大小
 function TForm1.GetCurrentImageSize(out Size: TSize): Boolean;
 var
   Image: TImageItem;
 begin
-  Result := Pictures.Count > 0;
-  if Result then
-  begin
-    Image := Pictures.GetImageItem(iPicture);
-    case Image.Mode of
-      _PIT_WIC: Size := TSize.Create(Image.Slot.WIC.Width, Image.Slot.WIC.Height);
-      _PIT_GIF: Size := TSize.Create(Image.Slot.GIF.Width, Image.Slot.GIF.Height);
-      else
-        Result := False;
-    end;
-  end;
+  if (Pictures.Count <= 0) or (iPicture < 0) or (iPicture >= Pictures.Count) then
+    Exit(False);
+
+  Image := Pictures.GetImageItem(iPicture);
+  Size := Image.OriginalDimensions;
+  Result := True;
 end;
 
 function TForm1.GetReduceSize(MaxWidth, MaxHeight, Width, Height: Integer; Inward: Boolean; out Size: TSize): Boolean;
-  procedure GetScaledByWidth;
-  begin
-    Size.Width := MaxWidth;
-    Size.Height := Round(MaxWidth / Width * Height);
-  end;
-  procedure GetScaledByHeight;
-  begin
-    Size.Width := Round(MaxHeight / Height * Width);
-    Size.Height := MaxHeight;
-  end;
+var
+  Scaling: TSizeF;
+  Straight: Boolean;
 begin
-  if Width > MaxWidth then
+  Result := (Width > MaxWidth) or (Height > MaxHeight);
+  if Result then
   begin
-    if Height > MaxHeight then
-      if Width > Height then
-      begin
-        GetScaledByWidth;
-        if Inward and (Size.Height > MaxHeight) then GetScaledByHeight;
-      end
-      else
-      begin
-        GetScaledByHeight;
-        if Inward and (Size.Width > MaxWidth) then GetScaledByWidth;
-      end
-    else
-      GetScaledByWidth;
-    Result := True;
-  end
-  else
-  if Height > MaxHeight then
-  begin
-    if Width > MaxWidth then
-      if Height > Width then
-      begin
-        GetScaledByHeight;
-        if Inward and (Size.Width > MaxWidth) then GetScaledByWidth;
-      end
-      else
-      begin
-        GetScaledByWidth;
-        if Inward and (Size.Height > MaxHeight) then GetScaledByHeight;
-      end
-    else
-      GetScaledByHeight;
+    Scaling.cx := MaxWidth  / Width;
+    Scaling.cy := MaxHeight / Height;
 
-    Result := True;
-  end
-  else
-  begin
-    Size.Width := Width;
-    Size.Height := Height;
-    Result := False;
+    Straight := Inward xor (Scaling.cx > Scaling.cy);
+    if Straight then
+    begin
+      if Scaling.cx < 1.0 then
+      begin
+        Size.Width := MaxWidth;
+        Size.Height := Trunc(Scaling.cx * Height);
+        Exit(True);
+      end;
+    end
+    else
+    begin
+      if Scaling.cy < 1.0 then
+      begin
+        Size.Width := Trunc(Scaling.cy * Width);
+        Size.Height := MaxHeight;
+        Exit(True);
+      end;
+    end;
   end;
+
+  Size.cx := Width;
+  Size.cy := Height;
+  Result := False;
+end;
+
+function TForm1.GetReduceSize(MaxSize, CurrSize: TSize; Inward: Boolean; out Size: TSize): Boolean;
+begin
+  Result := GetReduceSize(MaxSize.Width, MaxSize.Height, CurrSize.Width, CurrSize.Height, Inward, Size);
 end;
 
 function TForm1.GetReduceSize(Width, Height: Integer; out Size: TSize): Boolean;
 begin
-  Result := GetReduceSize(Limit.Width, Limit.Height, Width, Height, False, Size);
+  Result := GetReduceSize(ScreenSize.Width, ScreenSize.Height, Width, Height, False, Size);
+end;
+
+function TForm1.GetReduceSize(CurrSize: TSize; out Size: TSize): Boolean;
+begin
+  Result := GetReduceSize(ScreenSize, CurrSize, False, Size);
 end;
 
 function TForm1.GetReduceInView(const PicItem: TPictureItem; Inward: Boolean; out Size: TSize): Boolean;
 begin
-  case PicItem.Image.Mode of
-    _PIT_WIC:
-      Result := GetReduceSize(ScrollBox1.ClientWidth, ScrollBox1.ClientHeight,
-                  PicItem.Image.Slot.WIC.Width, PicItem.Image.Slot.WIC.Height,
-                  True, Size);
-    _PIT_GIF:
-      Result := GetReduceSize(ScrollBox1.ClientWidth, ScrollBox1.ClientHeight,
-                  PicItem.Image.Slot.GIF.Width, PicItem.Image.Slot.GIF.Height,
-                  True, Size);
-    _PIT_MultiWIC:
-      Result:= GetReduceSize(ScrollBox1.ClientWidth, ScrollBox1.ClientHeight,
-                 PicItem.Image.Slot.Multi.First.Width, PicItem.Image.Slot.Multi.First.Height,
-                 True, Size);
-    else Result := False;
-  end;
+  Result := GetReduceSize(ScrollBox1.ClientWidth, ScrollBox1.ClientHeight,
+              PicItem.Image.StreamDimensions.Width,
+              PicItem.Image.StreamDimensions.Height,
+              True, Size);
 end;
 
 function TForm1.SaveFileToTempPath(const PictureItem: TPictureItem): string;
@@ -1511,7 +1611,7 @@ begin
   try
     Stream.Seek(0, soBeginning);
     FillChar(ImageItem, SizeOf(TImageItem), 0);
-    if LoadOriginal(PictureItem, ImageItem, -1, Stream) then
+    if LoadFile(PictureItem, ImageItem, _LM_Original, Stream) then
       Result := Filename;
   finally
     Stream.Free;
@@ -1531,90 +1631,299 @@ begin
   Gif.LoadFromStream(Source);
 end;
 
-procedure TForm1.LoadImage(var ImageItem: TImageItem; Stream: TStream; FrameIndex: Integer);
+function TForm1.SkiaResizeImage(const ASource, ADest: TStream; ANewSize: TSize; AEncoded: TSkEncodedImageFormat; AQuality: Integer): Boolean;
 var
-  Mode: TImageType;
-  WIC: TWICImage;
-  Gif: TGIFImage;
+  SourceImage: ISkImage;
+  Surface   : ISkSurface;
+  ImageCanvas: ISkCanvas;
+  ResizedImg: ISkImage;
 begin
-  Mode := ImageItem.Mode;
-  FillChar(ImageItem, SizeOf(ImageItem), 0);
-  Stream.Position := 0;
-  Gif := nil;
-  WIC := TWICImage.Create;
+  Result := False;
+
+  if not Assigned(ASource) or not Assigned(ADest) then
+    Exit;
+
+  ASource.Position := 0;
+  SourceImage := TSkImage.MakeFromEncodedStream(ASource);
+
+  // 建立新畫布
+  Surface := TSkSurface.MakeRaster(ANewSize.Width, ANewSize.Height);
+  if Surface = nil then
+    Exit;
   try
-    if FrameIndex > 0 then WIC.FrameIndex := FrameIndex;
-    WIC.LoadFromStream(Stream);
-    case WIC.ImageFormat of
-      wifGif:
-      begin
-        case Mode of
-          _PIT_OBJ, _PIT_GIF:
-          begin
-            Gif := TGIFImage.Create;
-            LoadGifFromStream(Stream, Gif);
-            if Gif.Images.Count > 0 then
-            begin
-              FreeAndNil(WIC);
-              ImageItem.Slot.GIF := Gif;
-              Gif := nil;
-              ImageItem.Mode := _PIT_GIF;
-              Exit;
-            end;
-          end;
-        end;
-      end;
-      wifOther:
-      begin
-        if WIC.FrameCount > 1 then
-        begin
-          FreeAndNil(WIC);
-          ImageItem.Slot.Multi := TWICImages.Create;
-          ImageItem.Slot.Multi.LoadFromStream(Stream);
-          ImageItem.Mode := _PIT_MultiWIC;
-          Exit;
-        end;
-      end;
+    ImageCanvas := Surface.Canvas;
+    try
+      ImageCanvas.Clear(TAlphaColors.Null); // 清除畫布
+
+      // 轉繪
+      ImageCanvas.DrawImageRect(
+        SourceImage,
+        TRectF.Create(0, 0, SourceImage.Width, SourceImage.Height), // 來源大小
+        TRectF.Create(0, 0, ANewSize.Width, ANewSize.Height),       // 目標大小
+        TSkSamplingOptions.High                                     // 品質
+      );
+    finally
+      ImageCanvas := nil;
     end;
-    ImageItem.Slot.WIC := WIC;
-    WIC := nil;
-    ImageItem.Mode := _PIT_WIC;
+
+    ResizedImg := Surface.MakeImageSnapshot; // 獲得畫布影像
+    try
+      // 編碼成指定格式
+      Result := ResizedImg.EncodeToStream(ADest, AEncoded, AQuality);
+    finally
+      ResizedImg := nil;
+    end;
   finally
-    if Assigned(WIC) then WIC.Free;
-    if Assigned(Gif) then Gif.Free;
+    Surface := nil;
   end;
 end;
 
-function TForm1.LoadOriginal(const FileItem: TPictureItem; var ImageItem: TImageItem; FrameIndex: Integer; Buffer: TStream): Boolean;
+function TForm1.SkiaResizeImage(const ASource, ADest: TStream; ANewSize: TSize): Boolean;
+begin
+  Result := SkiaResizeImage(ASource, ADest, ANewSize, DefaultOptimalEncoded, DefaultOptimalQuality);
+end;
+
+function TForm1.SkiaResizeToBitmap(const ASource: TStream; var ADestBitmap: TBitmap; ANewSize: TSize; ABackgroundColor: TAlphaColor): Boolean;
+var
+  SourceImage: ISkImage;
+  Surface    : ISkSurface;
+  ImageCanvas: ISkCanvas;
+  ResizedImg : ISkImage;
+  ImageInfo  : TSkImageInfo;
+  TargetSize : TSize;
+  Offset: TPoint;
+  b : Boolean;
+  I: Integer;
+begin
+  Result := False;
+
+  if not Assigned(ASource) then
+    Exit;
+
+  if Assigned(ADestBitmap) then
+    Exit;
+
+//  if (ANewSize.Width <= 0) or (ANewSize.Height <= 0) then
+//    Exit;
+
+  ASource.Position := 0;
+  SourceImage := TSkImage.MakeFromEncodedStream(ASource);
+  if SourceImage = nil then
+    Exit;
+
+  // 建立畫布
+  Surface := TSkSurface.MakeRaster(ANewSize.Width, ANewSize.Height);
+  if Surface = nil then
+    Exit;
+
+  ImageCanvas := Surface.Canvas;
+  ImageCanvas.Clear(ABackgroundColor);
+
+  // 計算目標尺寸（不超出畫布）
+  b := GetReduceSize(
+    ANewSize.Width,
+    ANewSize.Height,
+    SourceImage.Width,
+    SourceImage.Height,
+    True,
+    TargetSize
+  );
+
+  // 計算畫布上的整數置中座標
+  Offset.X := (ANewSize.Width - TargetSize.Width) div 2;
+  Offset.Y := (ANewSize.Height - TargetSize.Height) div 2;
+
+  // 根據是否需要縮放選擇最佳繪製方式
+  if b then
+  begin
+    // 大於目標尺寸，進行高品質縮小繪製
+    ImageCanvas.DrawImageRect(
+      SourceImage,
+      TRectF.Create(0, 0, SourceImage.Width, SourceImage.Height),
+      TRectF.Create(Offset.X, Offset.Y, Offset.X + TargetSize.Width, Offset.Y + TargetSize.Height),
+      TSkSamplingOptions.High
+    );
+  end
+  else
+  begin
+    // 小於或等於目標尺寸，直接繪製原圖
+    ImageCanvas.DrawImage(SourceImage, Offset.X, Offset.Y);
+  end;
+
+  ResizedImg := Surface.MakeImageSnapshot;
+  if ResizedImg = nil then
+    Exit;
+
+  // 輸出為 32 位元預乘 Alpha 的 TBitmap
+  ADestBitmap := TBitmap.Create(ANewSize.Width, ANewSize.Height);
+  try
+    ADestBitmap.Canvas.Lock;
+    try
+      ADestBitmap.PixelFormat := pf32bit;
+      ADestBitmap.AlphaFormat := afPremultiplied;
+
+      ImageInfo := TSkImageInfo.Create(ANewSize.Width, 1,
+                                       TSkColorType.BGRA8888, TSkAlphaType.Premul);
+      for I := 0 to ANewSize.Height - 1 do
+      begin
+        b := ResizedImg.ReadPixels(ImageInfo, ADestBitmap.ScanLine[I],
+                                   ANewSize.Width * 4, 0, I);
+        if not b then Exit;
+      end;
+      Result := True;
+    finally
+      ADestBitmap.Canvas.Unlock;
+    end;
+  except on E: Exception do
+    if Assigned(ADestBitmap) then
+      ADestBitmap.Free;
+  end;
+end;
+
+function TForm1.SkiaResizeToBitmap(const ASource: TStream; var ADestBitmap: TBitmap; ANewSize: TSize): Boolean;
+begin
+  Result := SkiaResizeToBitmap(ASource, ADestBitmap, ANewSize, ThumbBkColor);
+end;
+
+function TForm1.LoadImage(var ImageItem: TImageItem; Source: TStream; Mode: TFileLoadMode): Boolean;
+var
+  Data: TMemoryStream;
+  OptimalImage: TMemoryStream;
+  Codec: ISkCodec;
+  Animation: ISkAnimationCodecPlayer;
+  Size: TSize;
+begin
+  Result := False;
+
+  if not Assigned(Source) then
+  begin
+{$IFDEF DEBUG}
+    DbgMsg('TForm1.TImageItem.Load(nil).');
+{$ENDIF DEBUG}
+    Exit;
+  end;
+  if ImageItem.Loaded then
+  begin
+{$IFDEF DEBUG}
+    DbgMsg('TImageItem does not appear to be empty.');
+{$ENDIF DEBUG}
+    Exit;
+  end;
+  if Source.Size < MinimumRawDataBytes then
+  begin
+{$IFDEF DEBUG}
+    DbgMsg('AStream[%u byte] does not meet the minimum length %u byte requirement.', [Source.Size, MinimumRawDataBytes]);
+{$ENDIF DEBUG}
+    Exit;
+  end;
+
+  try
+    Data := ImageItem.Stream;
+    if not (Data is TMemoryStream) then
+      FreeAndNil(Data);
+    if not Assigned(Data) then
+      Data := TMemoryStream.Create;
+
+    Data.LoadFromStream(Source);
+    try
+      Data.Position := 0;
+      Codec := TSkCodec.MakeFromStream(Data);
+    except on E: Exception do
+      Codec := nil;
+    end;
+    if Codec = nil then
+      Exit;
+
+    ImageItem.Status := [_PIT_Effective];
+    ImageItem.Format := Codec.EncodedImageFormat;
+    ImageItem.OriginalDimensions := Codec.Dimensions;
+
+    case Codec.EncodedImageFormat of
+      TSkEncodedImageFormat.GIF,
+      TSkEncodedImageFormat.WEBP,
+      TSkEncodedImageFormat.KTX,
+      TSkEncodedImageFormat.HEIF:
+      begin
+        try
+          Data.Position := 0;
+          Animation := TSkAnimationCodecPlayer.MakeFromStream(Data);
+        except on E: Exception do
+          Animation := nil;
+        end;
+        if Animation <> nil then
+          if Animation.Duration > 0 then
+            Include(ImageItem.Status, _PIT_Animation);
+      end;
+    end;
+
+    if Mode = _LM_AdjustInScreen then
+    begin
+      // 當圖檔 非多畫格 並且 大於最大螢幕大小 時縮小至最大螢幕大小。
+      if not (_PIT_Animation in ImageItem.Status) and GetReduceSize(ImageItem.OriginalDimensions, Size) then
+      begin
+        OptimalImage := TMemoryStream.Create;
+        try
+          if SkiaResizeImage(Data, OptimalImage, Size) then
+          begin
+            FreeAndNil(Data);
+            Data := OptimalImage;
+            OptimalImage := nil;
+            ImageItem.StreamDimensions := Size;
+            Include(ImageItem.Status, _PIT_Buffered);
+            Include(ImageItem.Status, _PIT_Optimized);
+          end;
+        finally
+          if Assigned(OptimalImage) then
+            FreeAndNil(OptimalImage);
+        end;
+      end;
+    end;
+
+    if Assigned(Data) and (ImageItem.Stream <> Data) then
+    begin
+      ImageItem.Stream := Data;
+      if ImageItem.StreamDimensions.IsZero then
+        ImageItem.StreamDimensions := ImageItem.OriginalDimensions;
+      Include(ImageItem.Status, _PIT_Buffered);
+    end;
+    Result := True;
+  finally
+    Codec := nil;
+    Animation := nil;
+
+    // 當資訊無法取得時 Self.Stream 不會設定為 Data，表示 Data 不會輸出，
+    // 因此需要退出函數前釋放已不需要的 Data。
+    if ImageItem.Stream <> Data then
+      Data.Free;
+  end;
+end;
+
+
+function TForm1.LoadFile(const FileItem: TPictureItem; var ImageItem: TImageItem; Mode: TFileLoadMode; Buffer: TStream): Boolean;
 var
   Stream: TStream;
   DataStream: TStream;
   Header: TZipHeader;
   CompressionItem: TJclCompressionItem;
 begin
-  if Assigned(Buffer) then
+  Result := False;
+  if Assigned(Buffer) and (Buffer is TMemoryStream) then
     DataStream := Buffer
   else
     DataStream := TMemoryStream.Create;
-  try          
+  try
     try
       case OpenType of
         _OT_Files:
         begin
-          if DataStream is TMemoryStream then
+          if (not Assigned(Buffer)) or (Buffer is TMemoryStream) then
             TMemoryStream(DataStream).LoadFromFile(DirPath + FileItem.Name)
-          else if DataStream is TFileStream then
-          begin
-            // 事實上這裡應該不需要，至少目前這隻程式的功能不會使用到，
-            // 因為，在此函數前將直接使用系統 API 來處理 移動 或 複製 檔案。
-            // + 檔案資料複製
-            Stream := TFileStream.Create(DirPath + FileItem.Name, fmOpenRead, fmShareDenyWrite);
-            try
-              DataStream.CopyFrom(Stream);
-            finally
-              Stream.Free;
-            end;
-            // - 檔案資料複製
+          else if Buffer is TFileStream then
+          begin // 當類別是 TFileStream 時則表示是輸出至檔案，所以這裡是複製。
+            // 這裡在其他部分完成後應要再次檢視是否有必要留存，
+            // 因為有違程式讀入與儲存運作邏輯清晰度，就是在 Load 函數中卻執行存檔。
+            TMemoryStream(DataStream).LoadFromFile(DirPath + FileItem.Name);
+            Buffer.Write(TMemoryStream(DataStream).Memory^, DataStream.Size);
           end
           else
             raise Exception.CreateFmt('Unknown stream class "%s".', [DataStream.ClassName]);
@@ -1656,18 +1965,20 @@ begin
         end;
         else
         begin
-          Exit(False);
+          Exit;
         end;
       end;
-      if not (DataStream is TFileStream) then
-        LoadImage(ImageItem, DataStream, FrameIndex);
+      if DataStream is TMemoryStream then
+        if not LoadImage(ImageItem, DataStream, Mode) then
+          Exit;
+      Result := True;
     except
       on E: Exception do
       begin
-        {$IFDEF DEBUG}
+{$IFDEF DEBUG}
         DbgMsg('Load [%d] failure: %s' + sLineBreak + '%s', [FileItem.ID, FileItem.Name, E.Message]);
-        {$ENDIF DEBUG}
-        Exit(False);
+{$ENDIF DEBUG}
+        Exit;
       end;
     end;
   finally
@@ -1675,13 +1986,10 @@ begin
     begin
       if Buffer is TMemoryStream then
         TMemoryStream(Buffer).SetSize(0);
-//      else if Buffer is TFileStream then
-//        TFileStream(Buffer).Position := 0;
     end
     else
       FreeAndNil(DataStream);
   end;
-  Result := True;
 //  Result := (ImageItem.Mode <> _PIT_OBJ) and Assigned(ImageItem.Slot.Obj);
 end;
 
@@ -1689,15 +1997,13 @@ function TForm1.LoadPicture(Index: Integer): Boolean;
 var
   PicItem: TPictureItem;
   Image: TImageItem;
-  bWIC: Boolean;
-  WIC: TWICImage;
-  Thumbnail: TWICImage;
+  Thumbnail: TBitmap;
   iThumbnail: Integer;
   Item: TListItem;
-  Size: TSize;
   B: Boolean;
-  BmpBuf: TBitmap;
 begin
+  Result := False;
+
   FillChar(Image, SizeOf(TImageItem), 0);
 
   TThread.Synchronize(BaseThread, procedure
@@ -1706,150 +2012,44 @@ begin
     PicItem := Pictures.Items[Index];
   end);
 
-  if PicItem.Image.Assigned then
+  if PicItem.Image.Loaded then
   begin
 {$IFDEF DEBUG}
-      DbgMsg('Image field %d is occupied.', [PicItem.ID]);
+    DbgMsg('Image field %d is occupied.', [PicItem.ID]);
 {$ENDIF DEBUG}
-    Exit(False);
+    Exit;
 //    raise Exception.CreateFmt('Image field %d is occupied.', [PicItem.ID]);
   end;
 
-  if not LoadOriginal(PicItem, Image, -1, MemBuf) then
+  if not LoadFile(PicItem, Image, _LM_AdjustInScreen, MemBuf) then
   begin
 {$IFDEF DEBUG}
-      DbgMsg('Image[%d]: %s loading failed.', [PicItem.ID, PicItem.Name]);
+    DbgMsg('Image[%d]: %s loading failed.', [PicItem.ID, PicItem.Name]);
 {$ENDIF DEBUG}
-    Exit(False);
+    Exit;
 //    raise Exception.CreateFmt('Image[%d]: %s loading failed.', [PicItem.ID, PicItem.Name]);
   end;
 
-  bWIC := False;
-  WIC := nil;
-
-  B := True;
   Thumbnail := nil;
   iThumbnail := -1;
   try
-    case Image.Mode of
-      _PIT_WIC:
-      begin
-        B := GetReduceSize(Image.Slot.WIC.Width, Image.Slot.WIC.Height, Size);
-        B := B and not (Image.Slot.WIC.FrameCount > 1);
-        if B then
-          WIC := Image.Slot.WIC.CreateScaledCopy(Size.Width, Size.Height, wipmHighQualityCubic)
-        else
-          WIC := Image.Slot.WIC;
-      end;
-      _PIT_GIF:
-      begin
-        bWIC := True;
-        WIC := TWICImage.Create;
-        TThread.Synchronize(BaseThread, procedure
-        begin
-          WIC.Assign(Image.Slot.Gif);
-        end);
-      end;
-      _PIT_MultiWIC:
-      begin
-        B := False;
-        WIC := Image.Slot.Multi.Current;
-      end;
-      else
-      begin
-        B := False;
-      end;
-    end;
-
-    if not Assigned(WIC) then
+    B := SkiaResizeToBitmap(Image.Stream, Thumbnail, ThumbSize);
+    if B and Assigned(Thumbnail) then
+    begin
+      iThumbnail := ImageList_Add(ImageList1.Handle, Thumbnail.Handle, 0);
+    end
+    else
     begin
 {$IFDEF DEBUG}
-      DbgMsg('Image[%d]: %s loading 2 failed.', [PicItem.ID, PicItem.Name]);
+      DbgMsg('Image[%d]: %s thumbnail failed.', [PicItem.ID, PicItem.Name]);
 {$ENDIF DEBUG}
-      Exit(False);
-//      raise Exception.CreateFmt('Image[%d]: %s loading 2 failed.', [PicItem.ID, PicItem.Name]);
     end;
-
-    if GetReduceSize(ThumbSize.Width, ThumbSize.Height, WIC.Width, WIC.Height, True, Size) then
-    begin
-      Thumbnail := WIC.CreateScaledCopy(Size.Width, Size.Height, wipmHighQualityCubic);
-      if not Assigned(Thumbnail) then
-      begin
-{$IFDEF DEBUG}
-        DbgMsg('Image[%d]: %s thumbnail failed.', [PicItem.ID, PicItem.Name]);
-{$ENDIF DEBUG}
-        Exit(False);
-//        raise Exception.CreateFmt('Image[%d]: %s thumbnail failed.', [PicItem.ID, PicItem.Name]);
-      end;
-    end;
-
-//    if Assigned(Gif) then
-//    begin
-//      if Image.Assigned then Image.Free;
-//      Image.Slot.GIF := Gif;
-//      Gif := nil;
-//      Image.Mode := _PIT_GIF;
-//    end;
-
-//    SrcRect := TRect.Create(0,  Thumbnail.Width, Thumbnail.Height);
-//    DstRect := TRect.Create(0, 0,0, ThumbSize.Width, ThumbSize.Height);
 
     TThread.Synchronize(BaseThread, procedure
     begin
-
-      if Assigned(Thumbnail) then
-      begin
-        BmpBuf := TBitmap.Create(ThumbSize.Width, ThumbSize.Height);
-        try
-          BmpBuf.Canvas.Lock;
-          BmpBuf.Canvas.Draw((ThumbSize.Width - Thumbnail.Width) div 2, (ThumbSize.Height - Thumbnail.Height) div 2, Thumbnail);
-          iThumbnail := ImageList_Add(ImageList1.Handle, BmpBuf.Handle, 0);
-        finally
-          BmpBuf.Canvas.Unlock;
-          BmpBuf.Free;
-        end;
-      end;
-
-      if B then
-      begin
-        case Image.Mode of
-          _PIT_WIC:
-          begin
-            Pictures.SetWIC(Index, WIC);
-            WIC := nil;
-          end;
-          _PIT_GIF:
-          begin
-            Pictures.SetGIF(Index, Image.Slot.Gif);
-            Image.Slot.Gif := nil;
-          end;
-          _PIT_MultiWIC:
-          begin
-            Pictures.SetMultiWIC(Index, Image.Slot.Multi);
-            Image.Slot.Multi := nil;
-          end;
-        end;
-      end
-      else
-      begin
-        case Image.Mode of
-          _PIT_WIC:
-          begin
-            Pictures.SetWIC(Index, Image.Slot.WIC);
-            Image.Slot.WIC := nil;
-          end;
-          _PIT_GIF:
-          begin
-            Pictures.SetGIF(Index, Image.Slot.Gif);
-            Image.Slot.Gif := nil;
-          end;
-          _PIT_MultiWIC:
-          begin
-            Pictures.SetMultiWIC(Index, Image.Slot.Multi);
-            Image.Slot.Multi := nil;
-          end;
-        end;
-      end;
+      PicItem.Image := Image;
+      Pictures.Items[Index]:= PicItem;
+      FillChar(Image, SizeOf(TImageItem), 0);
 
       ListView1.Items.BeginUpdate;
       try
@@ -1870,10 +2070,8 @@ begin
     if Assigned(Thumbnail) then
       FreeAndNil(Thumbnail);
 
-    if bWIC then
-      if Assigned(WIC) then WIC.Free;
-
-    if Image.Assigned then Image.Free;
+    if Image.Loaded then
+      Image.Close();
   end;
 end;
 
@@ -1888,29 +2086,25 @@ var
   Size: TSize;
   b: Boolean;
   PicItem: TPictureItem;
-//  PicItemOld: TPictureItem;
-  WIC: TWICImage;
 begin
   Result := False;
   if Index <> iPicture then Exit;
   if Index < 0 then Exit;
   if Closeing  then Exit;
 
-  b := False;
   try
     FillChar(PicItem, SizeOf(PicItem), 0);
     PicItem := Pictures.Items[Index];
   except on E: Exception do
+    begin
 {$IFDEF DEBUG}
-    DbgMsg('Item[%d/%d]: ' + sLineBreak + '%s', [Index + 1, Pictures.Count, E.Message]);
+      DbgMsg('Item[%d/%d]: ' + sLineBreak + '%s', [Index + 1, Pictures.Count, E.Message]);
 {$ENDIF DEBUG}
+      Exit;
+    end;
   end;
 
-  if PicItem.Image.Mode = _PIT_OBJ        then b := True
-  else if not PicItem.Image.Assigned      then b := True
-  else if not Assigned(PicItem.ThumbItem) then b := True;
-
-  if b then
+  if not PicItem.Image.Loaded then
   begin
     SetTimerImageWating;
     Exit;
@@ -1918,170 +2112,55 @@ begin
 
   if ListView1.Items.Count = 0 then Exit;
 
-  if iPictureOld >= 0 then
-  begin
-    if Image1.Picture.Graphic is TGIFImage then
-      TGIFImage(Image1.Picture.Graphic).Animate := False;
-//    FillChar(PicItemOld, SizeOf(PicItemOld), 0);
-//    try
-//      PicItemOld := Pictures.Items[iPictureOld];
-//      case PicItemOld.Image.Mode of
-//        _PIT_GIF:
-//        begin
-//          if PicItemOld.Image.Assigned then
-//          begin
-//            PicItemOld.Image.Slot.GIF.Animate := False;
-//          end;
-//        end;
-//      end;
-//    except on E: Exception do
-//    end;
-//    iPictureOld := -1;
-  end;
+  OriginalImage.Close();
 
-  if iPictureOld <> Index then
-  begin
-    if PicItem.Image.Mode = _PIT_MultiWIC then
-      PicItem.Image.Slot.Multi.FrameIndex := 0
-    else
-      Timer3.Enabled := False;
-  end;
-
-  if ImageView.Assigned then ImageView.Free;
-
-  if Mode = _DM_Original then
-  begin
-    Image1.Stretch := False;
-    Image1.Proportional := False;
-    b := False;
-    case PicItem.Image.Mode of
-      _PIT_WIC:
-      if LoadOriginal(PicItem, ImageView, 0) then
+  SkAnimatedImage1.LockDrawing;
+  try
+    if (Mode = _DM_Original) and not(_PIT_Animation in PicItem.Image.Status) then
+    begin
+      if LoadFile(PicItem, OriginalImage, _LM_Original, nil) then
       begin
-        Timer3.Enabled := False;
-        WIC := ImageView.Slot.WIC;
-        Image1.Width := WIC.Width;
-        Image1.Height := WIC.Height;
-        Image1.Picture.WICImage := WIC;
-        b := True;
-      end;
-      _PIT_GIF:
-      if LoadOriginal(PicItem, ImageView, 0) then
-      begin
-        Timer3.Enabled := False;
-        Image1.Width := ImageView.Slot.GIF.Width;
-        Image1.Height := ImageView.Slot.GIF.Height;
-        Image1.Picture.Graphic := ImageView.Slot.GIF;
-        if Image1.Picture.Graphic is TGIFImage then
-          TGIFImage(Image1.Picture.Graphic).Animate := True;
-        b := True;
-      end;
-      _PIT_MultiWIC:
-      if LoadOriginal(PicItem, ImageView, PicItem.Image.Slot.Multi.FrameIndex) then
-      begin
-        WIC := ImageView.Slot.Multi.Current;
-        Image1.Width := WIC.Width;
-        Image1.Height := WIC.Height;
-        Image1.Picture.WICImage := WIC;
-        Timer3.Enabled := True;
-        b := True;
-      end;
+        DisplayMode := Mode;
+      end
       else
       begin
-        Timer3.Enabled := False;
-      end;
-    end;
-    if b then
-    begin
-      DisplayMode := Mode;
-    end
-    else
-    begin
-      case OpenType of
-        _OT_Files, _OT_Compressed:
-        begin
-          ShowMessageFmt('無法載入影像：'+sLineBreak+'%s', [IncludeTrailingPathDelimiter(DirPath) + PicItem.Name]);
+        case OpenType of
+          _OT_Files, _OT_Compressed:
+          begin
+            ShowMessageFmt(msgUnableLoadImage, [IncludeTrailingPathDelimiter(DirPath) + PicItem.Name]);
+          end;
+          else ShowMessage(msgUnableOpenFile);
         end;
-        else ShowMessage('未開啟檔案！');
+        Exit;
       end;
+
+      SkAnimatedImage1.Source := nil;
+      SetLayoutSize(OriginalImage.OriginalDimensions);
+
+      OriginalImage.Stream.Position := 0;
+      SkAnimatedImage1.LoadFromStream(OriginalImage.Stream);
+
+      ShowLoadingInfo;
+      Exit(True);
     end;
-    ShowLoadingInfo;
-    Exit(b);
+
+    GetReduceInView(PicItem, True, Size);
+    SkAnimatedImage1.Source := nil;
+    SetLayoutSize(Size);
+
+    PicItem.Image.Stream.Position := 0;
+    SkAnimatedImage1.LoadFromStream(PicItem.Image.Stream);
+  finally
+    SkAnimatedImage1.UnlockDrawing(True);
+    ScrollBox1.Refresh;
   end;
 
-  if GetReduceInView(PicItem, True, Size) then
+  if SkAnimatedImage1.Animation <> nil then
   begin
-    Image1.Width := Size.Width;
-    Image1.Height := Size.Height;
-    case PicItem.Image.Mode of
-      _PIT_WIC:
-      begin
-        Timer3.Enabled := False;
-        ImageView.Slot.WIC := PicItem.Image.Slot.WIC.CreateScaledCopy(Size.Width, Size.Height, wipmHighQualityCubic);
-        ImageView.Mode := _PIT_WIC;
-        Image1.Stretch := False;
-        Image1.Proportional := False;
-        Image1.Picture.WICImage := ImageView.Slot.WIC;
-      end;
-      _PIT_GIF:
-      begin
-        Timer3.Enabled := False;
-        Image1.Proportional := True;
-        Image1.Stretch := True;
-        Image1.Picture.Graphic := PicItem.Image.Slot.GIF;
-        if Image1.Picture.Graphic is TGIFImage then
-          TGIFImage(Image1.Picture.Graphic).Animate := True;
-      end;
-      _PIT_MultiWIC:
-      begin
-        ImageView.Slot.WIC := PicItem.Image.Slot.Multi.Current.CreateScaledCopy(Size.Width, Size.Height, wipmHighQualityCubic);
-        ImageView.Mode := _PIT_WIC;
-        Image1.Stretch := False;
-        Image1.Proportional := False;
-        Image1.Picture.WICImage := ImageView.Slot.WIC;
-        Timer3.Enabled := True;
-      end;
-      else
-      begin
-        Timer3.Enabled := False;
-      end;
-    end;
-  end
-  else
-  begin
-    Image1.Stretch := False;
-    Image1.Proportional := False;
-    case PicItem.Image.Mode of
-      _PIT_WIC:
-      begin
-        Timer3.Enabled := False;
-        SetLayoutSize(PicItem.Image.Slot.WIC.Width, PicItem.Image.Slot.WIC.Height);
-        Image1.Picture.WICImage := PicItem.Image.Slot.WIC;
-      end;
-      _PIT_GIF:
-      begin
-        Timer3.Enabled := False;
-        SetLayoutSize(PicItem.Image.Slot.GIF.Width, PicItem.Image.Slot.GIF.Height);
-        Image1.Picture.Graphic := PicItem.Image.Slot.GIF;
-        if Image1.Picture.Graphic is TGIFImage then
-          TGIFImage(Image1.Picture.Graphic).Animate := True;
-      end;
-      _PIT_MultiWIC:
-      begin
-        WIC := PicItem.Image.Slot.Multi.Current;
-        ImageView.Slot.WIC := TWICImage.Create;
-        ImageView.Slot.WIC.Assign(WIC);
-        ImageView.Mode := _PIT_WIC;
-        SetLayoutSize(ImageView.Slot.WIC.Width, ImageView.Slot.WIC.Height);
-        Image1.Picture.WICImage := ImageView.Slot.WIC;
-        Timer3.Enabled := True;
-      end;
-      else
-      begin
-        Timer3.Enabled := False;
-      end;
-    end;
+    SkAnimatedImage1.Animation.Enabled := True;
+    SkAnimatedImage1.Animation.Start;
   end;
+
   DisplayMode := Mode;
   ShowLoadingInfo;
   iPictureOld := Index;
@@ -2113,20 +2192,23 @@ var
   Scale: Single;
   ScrollClient: TSize;
 begin
-  W := Image1.Width;
-  H := Image1.Height;
+  W := SkAnimatedImage1.Width;
+  H := SkAnimatedImage1.Height;
 
   if DisplayMode = _DM_Original then
     ShowImage(_DM_Suitable)
   else
     ShowImage(_DM_Original);
 
-  if W > H then Scale := Image1.Width / W else Scale := Image1.Height / H;
+  if W > H then
+    Scale := SkAnimatedImage1.Width / W
+  else
+    Scale := SkAnimatedImage1.Height / H;
 
   ScrollClient := ScrollBox1.ClientRect.Size;
 
-  RP.X := Round(Point.X * Scale) - (ScrollClient.Width div 2);
-  RP.Y := Round(Point.Y * Scale) - (ScrollClient.Height div 2);
+  RP.X := Round(Point.X * Scale) - (ScrollClient.Width shr 1);
+  RP.Y := Round(Point.Y * Scale) - (ScrollClient.Height shr 1);
 
   ScrollBox1.HorzScrollBar.Position := RP.X;
   ScrollBox1.VertScrollBar.Position := RP.Y;
@@ -2134,63 +2216,7 @@ end;
 
 procedure TForm1.ViewOriginal;
 begin
-  ViewOriginal(Image1.ScreenToClient(Mouse.CursorPos));
-end;
-
-procedure TForm1.NextWICImage;
-var
-  PicItem: TPictureItem;
-  WIC: TWICImage;
-  Size: TSize;
-begin
-  FillChar(PicItem, SizeOf(PicItem), 0);
-  PicItem := Pictures.Items[iPicture];
-  case PicItem.Image.Mode of
-    _PIT_MultiWIC:
-    begin
-      PicItem.Image.Slot.Multi.Next;
-      ShowImage;
-    end
-    else
-      Timer3.Enabled := False;
-  end;
-  Exit;
-
-  FillChar(PicItem, SizeOf(PicItem), 0);
-  PicItem := Pictures.Items[iPicture];
-  case PicItem.Image.Mode of
-    _PIT_MultiWIC:
-    begin
-      PicItem.Image.Slot.Multi.Next;
-      WIC := PicItem.Image.Slot.Multi.Current;
-
-      if DisplayMode = _DM_Original then
-      begin
-        Image1.Width  := WIC.Width;
-        Image1.Height := WIC.Height;
-        Image1.Picture.WICImage := WIC;
-      end
-      else
-      begin
-        if GetReduceInView(PicItem, True, Size) then
-        begin
-          if ImageView.Assigned then ImageView.Free;
-          ImageView.Slot.WIC := WIC.CreateScaledCopy(Size.Width, Size.Height, wipmHighQualityCubic);
-          ImageView.Mode := _PIT_WIC;
-          Image1.Picture.WICImage := ImageView.Slot.WIC;
-        end
-        else
-        begin
-          SetLayoutSize(WIC.Width, WIC.Height);
-          Image1.Picture.WICImage := WIC;
-        end;
-      end;
-    end;
-    else
-    begin
-      Timer3.Enabled := False;
-    end;
-  end;
+  ViewOriginal(SkAnimatedImage1.ScreenToClient(Mouse.CursorPos));
 end;
 
 procedure TForm1.TurnPage(Turn: TTurnPage);
@@ -2242,25 +2268,21 @@ begin
   SplitterTo(Self.ClientWidth - Splitter1.Width);
 end;
 
-procedure TForm1.Button2Click(Sender: TObject);
-begin
-  NextWICImage;
-end;
-
 procedure TForm1.CloseImages;
 begin
   Caption := 'Closing...';
-  Timer3.Enabled := False;
   Application.ProcessMessages;
 
   JvThread1.TerminateWaitFor(False);
+
+  SkAnimatedImage1.Source := nil;
+
+  OriginalImage.Close();
 
   if Assigned(Pictures) then Pictures.Clear;
 
   ListView1.Clear;
   ImageList1.Clear;
-
-  DeleteCriticalSection(DecompressorCS);
 
   if Assigned(Zip) then
     FreeAndNil(Zip);
@@ -2271,11 +2293,8 @@ begin
   if Assigned(FileStream) then
     FreeAndNil(FileStream);
 
-  if ImageView.Assigned then ImageView.Free;
-
-  if Image1.Picture.Graphic is TGIFImage then
-    TGIFImage(Image1.Picture.Graphic).Animate := False;
-  Image1.Picture.Graphic := nil;
+//  if Image1.Picture.Graphic is TGIFImage then
+//    TGIFImage(Image1.Picture.Graphic).Animate := False;
 
   Caption := 'Closed.';
 end;
@@ -2346,14 +2365,12 @@ begin
 
   Title := ChangeFileExt(ExtractFileName(Path), '');
 
-  InitializeCriticalSection(DecompressorCS);
-
   J := 0;
   if Is7ZipLoaded then
   begin
     try
       CompressionFormats := GetArchiveFormats;
-      FileStream := TFileStream.Create(Path, fmOpenRead, fmShareDenyWrite);
+      FileStream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
       DecompressList := CompressionFormats.FindDecompressFormats(Path);
       ExtFormats := Length(DecompressList);
       SetLength(DecompressList, CompressionFormats.DecompressFormatCount);
@@ -2402,8 +2419,8 @@ begin
 
       Count := Decompressor.ItemCount;
       Pictures.Count := Count;
-      Item.Image.Mode := _PIT_OBJ;
-      Item.Image.Slot.Obj := nil;
+      Item.Image.Status := [];
+      Item.Image.Stream := nil;
 
       J := 0;
       for I := 0 to Count - 1 do
@@ -2440,8 +2457,8 @@ begin
     Infos := Zip.FileInfos;
     Count := Length(Infos);
     Pictures.Count := Count;
-    Item.Image.Mode := _PIT_OBJ;
-    Item.Image.Slot.Obj := nil;
+    Item.Image.Status := [];
+    Item.Image.Stream := nil;
 
     for I := 0 to Count - 1 do
     begin
@@ -2526,13 +2543,13 @@ begin
     begin
       s := DirPath + Pictures.Items[iPicture].Name;
       CopyFileToClipboard(s, bMove);
-      if bMove then ShowTip('已移動檔案') else ShowTip('已複製檔案');
+      if bMove then ShowTip(tipMovedFiles) else ShowTip(tipFilesCopied);
     end;
     _OT_Compressed:
     begin
       s := SaveFileToTempPath(Pictures.Items[iPicture]);
       CopyFileToClipboard(s, True);
-      ShowTip('已提取檔案');
+      ShowTip(tipExtractedFiles);
     end;
   end;
 end;
@@ -2540,6 +2557,11 @@ end;
 procedure TForm1.JvThread1Begin(Sender: TObject);
 begin
   IsLoading := True;
+
+{$IFDEF DEBUG}
+  DbgMsg('Thread Begin = = = = = = = = = = = = = = = = = = = =');
+  DebugShowMemoryStatus;
+{$ENDIF DEBUG}
 end;
 
 procedure TForm1.JvThread1Execute(Sender: TObject; Params: Pointer);
@@ -2587,6 +2609,21 @@ begin
   IsLoading := False;
   Loading := '';
   ShowLoadingInfo;
+
+{$IFDEF DEBUG}
+  DbgMsg('Thread Finish = = = = = = = = = = = = = = = = = = = =');
+  DebugShowMemoryStatus;
+{$ENDIF DEBUG}
+end;
+
+procedure TForm1.SetPopupMenuString;
+begin
+  N8.Caption := '切換 全螢幕/視窗 模式 (F11)';
+  N1.Caption := '切換 原始/最佳 大小 (滑鼠點兩下)';
+  N2.Caption := '依影像放大視窗 (F2)';
+  N4.Caption := '在 Explorer 中開啟... (Ctrl+E)';
+  N6.Caption := '複製檔案到... (Ctrl+C 或 Ctrl+滑鼠左鍵拖動)';
+  N7.Caption := '移動檔案到... (Ctrl+X 或 Shift+滑鼠左鍵拖動)';
 end;
 
 procedure TForm1.LoadSetting;
@@ -2643,41 +2680,27 @@ begin
   end;
 end;
 
-{ TForm1.TImageObj }
-
-function TForm1.TImageObj.GetSize(out ASize: TSize): Boolean;
-begin
-  if not Assigned(Obj) then Exit(False);
-
-  if      Obj is TWICImages then ASize := Multi.CurrentImageSize
-  else if Obj is TGIFImage  then ASize := TSize.Create(GIF.Width, GIF.Height)
-  else if Obj is TWICImage  then ASize := TSize.Create(WIC.Width, WIC.Height)
-  else Exit(False);
-
-  Result := True;
-end;
-
-function TForm1.TImageObj.GetSize: TSize;
-begin
-  if not GetSize(Result) then
-    raise Exception.Create('Unable get image size.');
-end;
-
 { TForm1.TImageItem }
 
-function TForm1.TImageItem.Assigned: Boolean;
+function TForm1.TImageItem.Loaded: Boolean;
 begin
-  Result := System.Assigned(Slot.Obj);
+  Result := (Self.Status <> []) and
+            System.Assigned(Self.Stream) and
+            (Self.Stream.Size > 0);
 end;
 
-procedure TForm1.TImageItem.Free;
-var
-  Image: TImageItem;
+procedure TForm1.TImageItem.Close(JustClear: Boolean);
 begin
-  Image := Self;
-  Self.Slot.Obj := nil;
-  Self.Mode := _PIT_OBJ;
-  Image.Slot.Obj.Free;
+  Self.Status := [];
+  Self.Format := TSkEncodedImageFormat.BMP;
+  Self.OriginalDimensions := TSize.Zero;
+  Self.StreamDimensions := TSize.Zero;
+
+  if Assigned(Self.Stream) then
+    if JustClear then
+      Self.Stream.Clear
+    else
+      FreeAndNil(Self.Stream);
 end;
 
 { TForm1.TPictureList }
@@ -2686,7 +2709,7 @@ procedure TForm1.TPictureList.Notify(const Value: TPictureItem; Action: TCollect
 begin
   if Action = cnRemoved then
   begin
-    if Value.Image.Assigned then Value.Image.Free;
+    if Assigned(Value.Image.Stream) then Value.Image.Stream.Free;
   end;
   inherited;
 end;
@@ -2727,97 +2750,79 @@ begin
   Result := List[Index].iThumb
 end;
 
-procedure TForm1.TPictureList.SetImage(Index: Integer; Mode: TImageType; Image: TObject; Thumb: TListItem);
+//procedure TForm1.TPictureList.SetImage(Index: Integer; Mode: TImageType; Image: TObject; Thumb: TListItem);
+//var
+//  PicItem: TPictureItem;
+//begin
+//  if (Index < 0) or (Index >= Count) then
+//    ErrorArgumentOutOfRange;
+//  PicItem := List[Index];
+//  PicItem.ThumbItem := Thumb;
+//
+//  if PicItem.Image.Loaded then
+//    raise Exception.Create('Image already exists.');
+//
+//  PicItem.Image.Slot.Obj := Image;
+//  PicItem.Image.Mode := Mode;
+//
+//  List[Index] := PicItem;
+//end;
+//
+//procedure TForm1.TPictureList.SetImageItem(Index: Integer; const Item: TImageItem);
+//begin
+//  SetImage(Index, Item.Mode, Item.Slot.Obj);
+//end;
+
+function TForm1.TPictureList.GetImage(Index: Integer; out Image: TImageItem; out Thumb: TListItem): Boolean;
 var
   PicItem: TPictureItem;
 begin
   if (Index < 0) or (Index >= Count) then
     ErrorArgumentOutOfRange;
+
   PicItem := List[Index];
-  PicItem.ThumbItem := Thumb;
-
-  if PicItem.Image.Assigned then
-    raise Exception.Create('Image already exists.');
-
-  if PicItem.Image.Mode <> _PIT_OBJ then
-    raise Exception.Create('The current mode is not the default.');
-
-  PicItem.Image.Slot.Obj := Image;
-  PicItem.Image.Mode := Mode;
-
-  List[Index] := PicItem;
-end;
-
-procedure TForm1.TPictureList.SetImageItem(Index: Integer; const Item: TImageItem);
-begin
-  SetImage(Index, Item.Mode, Item.Slot.Obj);
-end;
-
-procedure TForm1.TPictureList.SetWIC(Index: Integer; Image: TWICImage);
-begin
-  SetImage(Index, _PIT_WIC, Image);
-end;
-
-procedure TForm1.TPictureList.SetMultiWIC(Index: Integer; Images: TWICImages);
-begin
-  SetImage(Index, _PIT_MultiWIC, Images);
-end;
-
-procedure TForm1.TPictureList.SetGIF(Index: Integer; Image: TGIFImage);
-begin
-  SetImage(Index, _PIT_GIF, Image);
-end;
-
-function TForm1.TPictureList.GetImage(Index: Integer; out Image: TObject; out Thumb: TListItem): TImageType;
-var
-  PicItem: TPictureItem;
-begin
-  if (Index < 0) or (Index >= Count) then ErrorArgumentOutOfRange;
-  PicItem := List[Index];
-  Image := PicItem.Image.Slot.Obj;
+  Image := PicItem.Image;
   Thumb := PicItem.ThumbItem;
-  Result := PicItem.Image.Mode;
+  Result := Image.Loaded;
 end;
 
-function TForm1.TPictureList.GetImage(Index: Integer; out Image: TObject): TImageType;
+function TForm1.TPictureList.GetImage(Index: Integer; out Image: TImageItem): Boolean;
 var
   PicItem: TPictureItem;
 begin
-  if (Index < 0) or (Index >= Count) then ErrorArgumentOutOfRange;
+  if (Index < 0) or (Index >= Count) then
+    ErrorArgumentOutOfRange;
+
   PicItem := List[Index];
-  Image := PicItem.Image.Slot.Obj;
-  Result := PicItem.Image.Mode;
+  Image := PicItem.Image;
+  Result := Image.Loaded;
 end;
 
 function TForm1.TPictureList.GetImageItem(Index: Integer; out Thumb: TListItem): TImageItem;
 begin
-  Result.Mode := GetImage(Index, Result.Slot.Obj, Thumb);
+  if not GetImage(Index, Result, Thumb) then
+    FillChar(Result, SizeOf(Result), 0);
 end;
 
 function TForm1.TPictureList.GetImageItem(Index: Integer): TImageItem;
 begin
-  Result.Mode := GetImage(Index, Result.Slot.Obj);
-end;
-
-function TForm1.TPictureList.GetWIC(Index: Integer): TWICImage;
-begin
-  if GetImage(Index, TObject(Result)) <> _PIT_WIC then Result := nil;
-end;
-
-function TForm1.TPictureList.GetGIF(Index: Integer): TGIFImage;
-begin
-  if GetImage(Index, TObject(Result)) <> _PIT_GIF then Result := nil;
+  if not GetImage(Index, Result) then
+    FillChar(Result, SizeOf(Result), 0);
 end;
 
 procedure TForm1.TPictureList.SetThumbItem(Index: Integer; Item: TListItem);
 begin
-  if (Index < 0) or (Index >= Count) then ErrorArgumentOutOfRange;
+  if (Index < 0) or (Index >= Count) then
+    ErrorArgumentOutOfRange;
+
   List[Index].ThumbItem := Item;
 end;
 
 function TForm1.TPictureList.GetThumbItem(Index: Integer): TListItem;
 begin
-  if (Index < 0) or (Index >= Count) then ErrorArgumentOutOfRange;
+  if (Index < 0) or (Index >= Count) then
+    ErrorArgumentOutOfRange;
+
   Result := List[Index].ThumbItem;
 end;
 
@@ -2828,8 +2833,8 @@ begin
   AItem.ID := ID;
   AItem.Name := Name;
   AItem.iThumb := -1;
-  AItem.Image.Mode := _PIT_OBJ;
-  AItem.Image.Slot.Obj := nil;
+  AItem.Image.Status := [];
+  AItem.Image.Stream := nil;
   AItem.ThumbItem := nil;
   Result := inherited Add(AItem);
 end;
