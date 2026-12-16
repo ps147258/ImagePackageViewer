@@ -1,4 +1,6 @@
-中文：
+[中文](#中文) | [English](#English)
+
+# 中文
 此說明適用於 1.5。
 
 說明：
@@ -59,7 +61,7 @@ DragAndDrop 元件包.
 https://github.com/landrix/The-Drag-and-Drop-Component-Suite-for-Delphi
 
 
-English:
+# English
 This description for version 1.5.
 
 Description:
