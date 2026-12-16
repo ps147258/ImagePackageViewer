@@ -4,6 +4,15 @@
 說明：
 在記憶體中快速的將大型影像處理至螢幕大小，一系列的檔案會接連載入，可用於快速瀏覽多影像檔案。
 
+由於目前多數硬體有限的記憶體，與處理器速度的提升，此版改變影像資料於記憶體中存在的方式。
+將 TImage 替換成 TSkAnimatedImage，影像使用檔案編碼方式快取在記憶中 TSkAnimatedImage 可以直接讀入解碼，使影像資料大小與檔案大小相同，且只在顯示時解碼。
+TSkAnimatedImage也支援多畫格動態圖檔，不須再另行寫如 .webp 之類的多畫格圖檔處理與顯示。
+
+好處是使用的記憶體通常較少當清單中的圖像越多與1.5版之前的版本相比就越明顯，因為1.5版會將最佳化大小的影像重新編碼為WEBP格式在記憶體中快取，但這也導致了在舊處理器與效能不佳的處理器上的處理時間多增加可能約1至2倍時間。
+雖然有考慮可以增加使用BMP編碼的選項，但不會近期立即改動，因為目前軟體處於簡易版本，所以沒有規劃設定介面以進行細部設定。。
+
+因此在舊電腦上快速載入與瀏覽，如果您的隨機存取記憶體(RAM)足夠，目前建議使用 1.5 之前的版本，而非 1.5版。
+
 支援的檔案：
 *.bmp; *.jpg; *.jpeg; *.png; *.webp; *.tiff; *.gif, *.zip
 額外的壓縮檔格式： *.7z; *.rar; *.xz; *.gzip; *.tar; *.lzh; *.lzma; *.iso; *.udf; *.z
@@ -55,6 +64,14 @@ This description for version 1.5.
 
 Description:
 Quickly process large images to screen size in memory, series of files are loading for quick browsing of multi-image files.
+
+It quickly processes large images down to screen size in memory and loads a series of files sequentially, making it ideal for rapidly browsing multiple image files.
+Due to the limited memory of most current hardware and the increase in processor speeds, this version changes how image data is stored in memory.
+TImage has been replaced with TSkAnimatedImage. Images are now cached in memory in their original file-encoded format, which TSkAnimatedImage can directly read and decode. This keeps the image data size identical to the file size, and decoding only occurs when the image is displayed. Furthermore, TSkAnimatedImage natively supports multi-frame animated images, eliminating the need to write custom code to process and display formats like .webp.
+The advantage is lower overall memory usage—a benefit that becomes more noticeable as the number of images in the list grows, especially compared to versions prior to 1.5. Version 1.5 re-encoded optimized-sized images into WebP format for memory caching, which could increase processing time by roughly 1x to 2x on older or lower-end processors.
+While adding an option for BMP encoding has been considered, it will not be implemented in the immediate future. Because the software is currently a simplified version, there are no plans to add a settings interface for detailed configurations.
+
+Therefore, for fast loading and browsing on older computers—provided you have sufficient RAM—it is currently recommended to use a version prior to 1.5, rather than version 1.5 itself.
 
 Supported files: 
 *.bmp; *.jpg; *.jpeg; *.png; *.webp; *.tiff; *.gif, *.zip
